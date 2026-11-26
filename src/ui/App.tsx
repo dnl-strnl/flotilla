@@ -13,6 +13,9 @@ import { archiveGame, saveGameToDisk, type ArchivedGame } from './replayArchive'
 import { sessionReplay } from './screens/GameOver';
 import { SfxControl } from './sfx/SfxControl';
 import { ScreenshotControl } from './components/ScreenshotControl';
+import { Cutscene, CutsceneControl } from './cutscene/Cutscene';
+import { useCutscene } from './cutscene/useCutscene';
+import { demoState } from './demo';
 import { useSfx } from './sfx/useSfx';
 import { playBeats, startMusic, stopMusic } from './sfx/player';
 import { FLEET } from '../engine';
@@ -29,12 +32,30 @@ const DEPART_MS = 4000;
 // After the black lifts, how long the CPU holds its first move so the board can be taken in.
 const SETTLE_MS = 3500;
 
+// Built once at load: StrictMode would run a lazy initializer twice.
+const BOOT = demoState(new URLSearchParams(window.location.search).get('demo')) ?? initialState;
+
 export default function App() {
-  const [app, rawDispatch] = useReducer(reducer, initialState);
+  const [app, rawDispatch] = useReducer(reducer, BOOT);
   // Sound is a wrapper around dispatch, never a participant in it: the hook
   // watches the states the reducer produces and plays what cues.ts decided.
   const sfxDispatch = useSfx(app, rawDispatch);
   const [titled, setTitled] = useState(false);
+  const cutscene = useCutscene(app);
+
+  // A ?demo= game waits for one click or key before the CPU moves: browsers keep a freshly
+  // loaded page silent until then.
+  const [gated, setGated] = useState(BOOT.session?.staged === true);
+  useEffect(() => {
+    if (!gated) return;
+    const open = () => setGated(false);
+    window.addEventListener('pointerdown', open);
+    window.addEventListener('keydown', open);
+    return () => {
+      window.removeEventListener('pointerdown', open);
+      window.removeEventListener('keydown', open);
+    };
+  }, [gated]);
 
   // Departure: the press that actually begins a battle (CONFIRM DEPLOYMENT, or OBSERVE
   // when no one is playing) is held back while the screen sinks to black, then lifts
@@ -80,7 +101,7 @@ export default function App() {
     if (session.bots[session.state.activePlayer] === null) return;
     if (app.screen.kind === 'spectate' && app.screen.paused) return;
     if (app.screen.kind !== 'game' && app.screen.kind !== 'spectate') return;
-    if (settling) return;
+    if (settling || gated) return;
     const base = app.screen.kind === 'spectate' ? app.screen.speedMs : 400;
     // Human→CPU handoff: the flip at the tail ended a human turn (flips always
     // push turnEnded then turnStarted adjacently — see engine/step.ts endTurn).
@@ -92,7 +113,7 @@ export default function App() {
     const delay = cpuDelayMs(base, session.events, Math.random, handoff);
     const id = window.setTimeout(() => dispatch({ t: 'CPU_STEP' }), delay);
     return () => window.clearTimeout(id);
-  }, [app, settling]);
+  }, [app, settling, gated]);
 
   // Replay playback driver. Same shape as the CPU driver above: timing only,
   // every cursor change goes through the reducer.
@@ -108,7 +129,7 @@ export default function App() {
   const archived = useRef<string | null>(null);
   useEffect(() => {
     const session = app.session;
-    if (!session) return;
+    if (!session || session.staged) return;
     const phase = session.state.phase;
     if (phase.kind === 'playing') return;
     const key = `${session.setup.seed}|${session.actions.length}|${phase.kind}|${phase.kind === 'won' ? phase.winner : ''}`;
@@ -156,7 +177,7 @@ export default function App() {
   // so the keys mirror the action-bar buttons exactly.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || veil === 'fall') return;
+      if (e.metaKey || e.ctrlKey || e.altKey || veil === 'fall' || cutscene.sources) return;
       const screen = app.screen;
       if (screen.kind === 'placement') {
         if (e.key === 'r' || e.key === 'R') dispatch({ t: 'ROTATE' });
@@ -190,7 +211,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [app.screen, veil]);
+  }, [app.screen, veil, cutscene.sources]);
 
   const screen = () => {
     switch (app.screen.kind) {
@@ -218,6 +239,10 @@ export default function App() {
       {screen()}
       <SfxControl />
       <ScreenshotControl />
+      <CutsceneControl />
+      {cutscene.sources && (
+        <Cutscene key={cutscene.sources[0]} sources={cutscene.sources} onDone={cutscene.done} />
+      )}
       {veil && (
         <div
           className={`depart-veil depart-veil--${veil}`}

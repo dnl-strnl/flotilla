@@ -70,6 +70,8 @@ export interface Session {
   bots: (BotName | null)[];
   // True when the seat->rank map was shuffled at launch and must stay off the in-game HUD.
   concealed: boolean;
+  // A ?demo= game (see demo.ts): scripted up to a moment, so it stays out of the archive.
+  staged?: true;
 }
 
 export type CoreTool = 'FIRE' | 'PING' | 'DECOY' | 'MOVE';

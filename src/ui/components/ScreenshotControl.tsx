@@ -18,6 +18,7 @@ export function ScreenshotControl() {
         filter: (node) =>
           !(
             node.classList?.contains('sfx-control') ||
+            node.classList?.contains('cutscene-control') ||
             node.classList?.contains('screenshot-control')
           ),
       });
